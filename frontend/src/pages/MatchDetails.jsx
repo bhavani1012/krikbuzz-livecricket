@@ -12,8 +12,9 @@ import { formatTime, getApiErrorMessage, getGenuineBoundaryType } from '../utils
 import {
   getSavedMutePreference,
   isSpeechSupported,
+  markDeliveryAnnounced,
   saveMutePreference,
-  speakBoundaryCommentary,
+  speakDeliveryCommentary,
   stopVoiceCommentary,
   unlockVoiceCommentary,
 } from '../utils/voiceCommentary';
@@ -192,6 +193,8 @@ export default function MatchDetails() {
       setScoreboard(cached.scoreboard);
       setBalls(mergeBalls([], cached.balls));
       latestSeqRef.current = cached.lastSeq;
+      initialLoadedSeqRef.current = cached.lastSeq;
+      cached.balls.forEach((b) => markDeliveryAnnounced(matchId, b.seq));
       setWsSince(cached.lastSeq);
       setUsingCache(true);
       setCacheSavedAt(cached.savedAt);
@@ -209,6 +212,7 @@ export default function MatchDetails() {
       latestSeqRef.current = lastSeq;
       initialLoadedSeqRef.current = lastSeq;
       celebratedSeqsRef.current = new Set(mergedBalls.map((b) => Number(b.seq)));
+      mergedBalls.forEach((b) => markDeliveryAnnounced(matchId, b.seq));
       setMatch(detail);
       setScoreboard(detail.scoreboard || null);
       setBalls(mergedBalls);
@@ -254,6 +258,8 @@ export default function MatchDetails() {
       const nextBalls = mergeBalls(ballsRef.current, recent);
       ballsRef.current = nextBalls;
       setBalls(nextBalls);
+      // Mark balls recovered via REST sync as already seen so reconnect never repeats old voice commentary
+      nextBalls.forEach((b) => markDeliveryAnnounced(matchId, b.seq));
 
       let nextMatch = matchRef.current;
       let nextScoreboard = scoreboardRef.current;
@@ -322,30 +328,62 @@ export default function MatchDetails() {
         ballsRef.current = nextBalls;
         setBalls(nextBalls);
 
-        // Trigger SIX/FOUR celebration + voice ONLY for genuinely new live boundaries (never extras or replays)
-        const boundaryType = getGenuineBoundaryType(incomingBall);
+        // Resolve accurate batting/bowling teams for this ball's innings (handles innings-transition balls safely)
         const isLiveBroadcast = Boolean(event.scoreboard);
-        if (
-          boundaryType &&
-          isLiveBroadcast &&
-          eventSeq > initialLoadedSeqRef.current &&
-          !celebratedSeqsRef.current.has(eventSeq)
-        ) {
-          celebratedSeqsRef.current.add(eventSeq);
-          if (celebratedSeqsRef.current.size > 300) {
-            const oldest = celebratedSeqsRef.current.values().next().value;
-            celebratedSeqsRef.current.delete(oldest);
+        const targetInningsNum = Number(incomingBall.innings_number);
+        let battingTeam = '';
+        let bowlingTeam = '';
+        if (event.scoreboard && Number(event.scoreboard.innings) === targetInningsNum) {
+          battingTeam = event.scoreboard.batting_team || '';
+          bowlingTeam = event.scoreboard.bowling_team || '';
+        } else {
+          const matchedInnings = (matchRef.current?.innings || []).find(
+            (inn) => Number(inn.innings_number) === targetInningsNum
+          );
+          if (matchedInnings) {
+            battingTeam = matchedInnings.batting_team || '';
+            bowlingTeam = matchedInnings.bowling_team || '';
+          } else if (
+            scoreboardRef.current &&
+            Number(scoreboardRef.current.innings) === targetInningsNum
+          ) {
+            battingTeam = scoreboardRef.current.batting_team || '';
+            bowlingTeam = scoreboardRef.current.bowling_team || '';
+          } else if (event.scoreboard) {
+            // Innings just rolled over after this ball; flip current teams back for this delivery
+            battingTeam = event.scoreboard.bowling_team || '';
+            bowlingTeam = event.scoreboard.batting_team || '';
           }
-          setCelebration({
-            type: boundaryType,
-            seq: eventSeq,
-            batsman: incomingBall.batsman || '',
-            overLabel: incomingBall.over_label || '',
-          });
-          if (!voiceMutedRef.current) {
-            speakBoundaryCommentary(boundaryType, {
-              onBlocked: () => setVoiceNeedsUnlock(true),
+        }
+
+        // Trigger celebration + TV-style voice ONLY for genuinely new live events (never replays or duplicates)
+        if (isLiveBroadcast && eventSeq > initialLoadedSeqRef.current) {
+          const boundaryType = getGenuineBoundaryType(incomingBall);
+          if (boundaryType && !celebratedSeqsRef.current.has(eventSeq)) {
+            celebratedSeqsRef.current.add(eventSeq);
+            if (celebratedSeqsRef.current.size > 300) {
+              const oldest = celebratedSeqsRef.current.values().next().value;
+              celebratedSeqsRef.current.delete(oldest);
+            }
+            setCelebration({
+              type: boundaryType,
+              seq: eventSeq,
+              batsman: incomingBall.batsman || '',
+              overLabel: incomingBall.over_label || '',
             });
+          }
+
+          if (!voiceMutedRef.current) {
+            speakDeliveryCommentary(
+              incomingBall,
+              { battingTeam, bowlingTeam },
+              {
+                matchId,
+                onBlocked: () => setVoiceNeedsUnlock(true),
+              }
+            );
+          } else {
+            markDeliveryAnnounced(matchId, eventSeq);
           }
         }
       }
