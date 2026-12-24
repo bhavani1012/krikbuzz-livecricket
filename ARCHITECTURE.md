@@ -6,27 +6,27 @@
 
 ```mermaid
 flowchart LR
-    User["User (Desktop / Android Browser)"] --> FE["React 18 + Vite Frontend\n(Bootstrap 5, React Router, Axios)"]
+    User["User - Desktop or Android Browser"] --> FE["React 18 + Vite Frontend - Bootstrap 5, React Router, Axios"]
 
-    subgraph LocalOnly["LOCAL ONLY / NOT YET DEPLOYED"]
-        SW["Workbox Service Worker\n(Static assets only;\n/api & /ws = NetworkOnly)"]
+    subgraph LocalOnly["LOCAL ONLY - NOT YET DEPLOYED"]
+        SW["Workbox Service Worker - Static assets only, API and WS are NetworkOnly"]
     end
 
     FE -.-> SW
-    FE --> LS["localStorage\n(JWT auth + bounded read-only\npublic match snapshot cache)"]
+    FE --> LS["localStorage - JWT auth and read-only public match snapshot cache"]
 
-    FE -->|"REST JSON (Axios)\nAuthorization: Bearer JWT"| API["FastAPI Backend\n(Uvicorn ASGI)"]
-    FE <-->|"Native WebSocket\n/ws?matchId=demo&since=seq"| WSM["ConnectionManager\n(per-match asyncio.Lock)"]
+    FE -->|"REST JSON via Axios with Bearer JWT"| API["FastAPI Backend - Uvicorn ASGI"]
+    FE <-->|"Native WebSocket - matchId and since seq"| WSM["ConnectionManager - per-match asyncio.Lock"]
 
-    API --> SVC["Services Layer\n(auth, match, scoring, prediction,\nleaderboard, chat, moderation, ai)"]
-    API --> SIM["SimulatorWorker\n(Singleton background loop, 3.0s)"]
+    API --> SVC["Services Layer - auth, match, scoring, prediction, leaderboard, chat, moderation, ai"]
+    API --> SIM["SimulatorWorker - Singleton background loop, 3.0s"]
 
-    SIM -->|"Commit BEFORE broadcast"| DB[("SQLite (krikbuzz.db)\nWAL mode + FK ON")]
+    SIM -->|"Commit BEFORE broadcast"| DB[("SQLite krikbuzz.db - WAL mode, FK ON")]
     SVC <--> DB
-    SIM -->|"Broadcast ball / prediction_scored"| WSM
-    SIM -->|"Async background task"| AI["ai_service\n(commentary)"]
-    SVC -->|"Ask / Moderation"| AI
-    AI -.->|"Optional when GEMINI_API_KEY is set"| Gemini["Google Gemini API\n(gemini-2.5-flash)"]
+    SIM -->|"Broadcast ball and prediction_scored"| WSM
+    SIM -->|"Async background task"| AI["ai_service - commentary"]
+    SVC -->|"Ask and Moderation"| AI
+    AI -.->|"Optional when GEMINI_API_KEY is set"| Gemini["Google Gemini API - gemini-2.5-flash"]
     AI -->|"Persist commentary"| DB
     AI -->|"Broadcast commentary event"| WSM
 ```
