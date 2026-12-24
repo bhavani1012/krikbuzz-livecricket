@@ -1,14 +1,28 @@
-import { Pause, Play, RefreshCw, ShieldAlert, ShieldCheck, SkipForward, Square } from 'lucide-react';
+import { Pause, Play, RefreshCw, ShieldAlert, ShieldCheck, SkipForward, Square, Users } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { LiveBadge } from '../components/LiveBadge';
 import { Loading } from '../components/Loading';
 import { useAuth } from '../hooks/useAuth';
+import { getAdminUsers } from '../services/authService';
 import { controlSimulator } from '../services/matchService';
 import { getApiErrorMessage } from '../utils/formatScore';
 
 const MATCH_ID = 'demo';
+
+function formatRegistrationDate(isoString) {
+  if (!isoString) return '—';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString([], {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export default function AdminDashboard() {
   const { loading: authLoading, isAuthenticated, isAdmin } = useAuth();
@@ -17,6 +31,26 @@ export default function AdminDashboard() {
   const [acting, setActing] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [usersData, setUsersData] = useState({ total_users: 0, users: [] });
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState('');
+
+  const fetchUsers = useCallback(async () => {
+    if (!isAdmin) return;
+    setUsersLoading(true);
+    setUsersError('');
+    try {
+      const data = await getAdminUsers();
+      setUsersData({
+        total_users: Number(data?.total_users ?? 0),
+        users: Array.isArray(data?.users) ? data.users : [],
+      });
+    } catch (err) {
+      setUsersError(getApiErrorMessage(err));
+    } finally {
+      setUsersLoading(false);
+    }
+  }, [isAdmin]);
 
   const fetchStatus = useCallback(async () => {
     if (!isAdmin) {
@@ -37,8 +71,9 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (!authLoading) {
       fetchStatus();
+      fetchUsers();
     }
-  }, [authLoading, fetchStatus]);
+  }, [authLoading, fetchStatus, fetchUsers]);
 
   const runAction = async (action) => {
     setError('');
@@ -218,6 +253,74 @@ export default function AdminDashboard() {
             </div>
           </div>
         )}
+      </div>
+
+      {/* Registered Users History (Independent Section) */}
+      <div className="kb-card overflow-hidden mt-4">
+        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 px-3 px-sm-4 py-3 border-bottom bg-white">
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            <Users size={20} style={{ color: '#00a859' }} />
+            <h5 className="mb-0 fw-bold">Registered Users</h5>
+            <span className="badge rounded-pill text-bg-dark">
+              Total: {usersData.total_users}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1"
+            onClick={fetchUsers}
+            disabled={usersLoading}
+          >
+            <RefreshCw size={14} /> {usersLoading ? 'Loading...' : 'Refresh Users'}
+          </button>
+        </div>
+
+        <div className="p-3 p-sm-4">
+          <ErrorMessage message={usersError} onRetry={fetchUsers} />
+
+          {usersLoading ? (
+            <Loading label="Loading registered users..." />
+          ) : usersError && usersData.users.length === 0 ? null : usersData.users.length === 0 ? (
+            <div className="text-center text-muted py-4 small">
+              No registered users found.
+            </div>
+          ) : (
+            <div className="table-responsive">
+              <table className="table kb-table mb-0 align-middle">
+                <thead className="table-light">
+                  <tr>
+                    <th>#</th>
+                    <th>Name</th>
+                    <th>Email</th>
+                    <th>Role</th>
+                    <th className="text-end">Registered On</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {usersData.users.map((u, idx) => (
+                    <tr key={u.id}>
+                      <td className="text-muted">{idx + 1}</td>
+                      <td className="fw-semibold text-dark">{u.name}</td>
+                      <td className="text-secondary">{u.email}</td>
+                      <td>
+                        <span
+                          className={`badge rounded-pill ${
+                            u.role === 'admin' ? 'text-bg-warning' : 'text-bg-success'
+                          }`}
+                        >
+                          {String(u.role || 'fan').toUpperCase()}
+                        </span>
+                      </td>
+                      <td className="text-end text-muted text-nowrap">
+                        {formatRegistrationDate(u.created_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

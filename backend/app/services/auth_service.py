@@ -1,11 +1,19 @@
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.permissions import UserRole
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.user import User
-from app.schemas.auth import AuthResponse, LoginRequest, SignupRequest, UserResponse
+from app.schemas.auth import (
+    AdminUserItem,
+    AdminUsersResponse,
+    AuthResponse,
+    LoginRequest,
+    SignupRequest,
+    UserResponse,
+)
 
 
 def _build_auth_response(user: User) -> AuthResponse:
@@ -44,7 +52,14 @@ def register_user(db: Session, payload: SignupRequest) -> AuthResponse:
         role=UserRole.FAN.value,  # Always fan on public signup
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        ) from exc
     db.refresh(user)
     return _build_auth_response(user)
 
@@ -82,3 +97,27 @@ def seed_admin_account(db: Session, name: str, email: str, password: str) -> Use
     db.commit()
     db.refresh(user)
     return user
+
+
+def list_registered_users(db: Session) -> AdminUsersResponse:
+    """Return registered users (safe columns only, never password_hash) newest first."""
+    rows = db.execute(
+        select(
+            User.id,
+            User.name,
+            User.email,
+            User.role,
+            User.created_at,
+        ).order_by(User.created_at.desc(), User.id.desc())
+    ).all()
+    users = [
+        AdminUserItem(
+            id=row.id,
+            name=row.name,
+            email=row.email,
+            role=row.role,
+            created_at=row.created_at,
+        )
+        for row in rows
+    ]
+    return AdminUsersResponse(total_users=len(users), users=users)

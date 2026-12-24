@@ -14,3 +14,8 @@ export async function getCurrentUser() {
   const { data } = await api.get('/api/auth/me');
   return data;
 }
+
+export async function getAdminUsers() {
+  const { data } = await api.get('/api/admin/users');
+  return data;
+}

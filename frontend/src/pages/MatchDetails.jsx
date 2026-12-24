@@ -1,5 +1,5 @@
-import { ArrowLeft, Bot, MessageSquare, Target, Trophy } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, Bot, MessageSquare, RefreshCw, Target, Trophy, WifiOff } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BallFeed } from '../components/BallFeed';
 import { ErrorMessage } from '../components/ErrorMessage';
@@ -7,9 +7,98 @@ import { Loading } from '../components/Loading';
 import { Scoreboard } from '../components/Scoreboard';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { getBallsSince, getMatchDetails } from '../services/matchService';
-import { getApiErrorMessage } from '../utils/formatScore';
+import { formatTime, getApiErrorMessage } from '../utils/formatScore';
 
 const RECENT_HISTORY_COUNT = 30;
+const MAX_DISPLAY_BALLS = 60;
+const MAX_CACHED_BALLS = 30;
+
+function getCacheKey(matchId) {
+  return `krikbuzz_match_cache_${matchId}`;
+}
+
+function readMatchCache(matchId) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(getCacheKey(matchId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !parsed.match ||
+      typeof parsed.match !== 'object' ||
+      !parsed.scoreboard ||
+      typeof parsed.scoreboard !== 'object' ||
+      !Array.isArray(parsed.balls) ||
+      !Number.isFinite(Number(parsed.lastSeq))
+    ) {
+      return null;
+    }
+    return {
+      match: parsed.match,
+      scoreboard: parsed.scoreboard,
+      balls: parsed.balls.filter((b) => b && Number.isFinite(Number(b.seq))).slice(0, MAX_CACHED_BALLS),
+      lastSeq: Number(parsed.lastSeq),
+      savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeMatchCache(matchId, snapshot) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (!snapshot?.match || !snapshot?.scoreboard) return;
+    // Store ONLY public match snapshot — never auth tokens, passwords, or personal info.
+    const payload = {
+      match: snapshot.match,
+      scoreboard: snapshot.scoreboard,
+      balls: Array.isArray(snapshot.balls) ? snapshot.balls.slice(0, MAX_CACHED_BALLS) : [],
+      lastSeq: Math.max(0, Number(snapshot.lastSeq) || 0),
+      savedAt: new Date().toISOString(),
+    };
+    window.localStorage.setItem(getCacheKey(matchId), JSON.stringify(payload));
+  } catch {
+    // Ignore quota or disabled-storage errors safely.
+  }
+}
+
+function hasText(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * Merge deliveries deduplicated by numeric `seq`, preserving non-empty commentary,
+ * ordered newest-first, and bounded to MAX_DISPLAY_BALLS.
+ */
+function mergeBalls(existing = [], incoming = []) {
+  const bySeq = new Map();
+  for (const ball of existing) {
+    const seq = Number(ball?.seq);
+    if (!Number.isFinite(seq)) continue;
+    bySeq.set(seq, ball);
+  }
+  for (const ball of incoming) {
+    const seq = Number(ball?.seq);
+    if (!Number.isFinite(seq)) continue;
+    const prev = bySeq.get(seq);
+    if (!prev) {
+      bySeq.set(seq, ball);
+    } else {
+      const mergedCommentary = hasText(ball.commentary)
+        ? ball.commentary
+        : hasText(prev.commentary)
+          ? prev.commentary
+          : ball.commentary ?? prev.commentary ?? null;
+      bySeq.set(seq, { ...prev, ...ball, commentary: mergedCommentary });
+    }
+  }
+  return Array.from(bySeq.values())
+    .sort((a, b) => Number(b.seq) - Number(a.seq))
+    .slice(0, MAX_DISPLAY_BALLS);
+}
 
 export default function MatchDetails() {
   const { id } = useParams();
@@ -22,25 +111,131 @@ export default function MatchDetails() {
   const [activeTab, setActiveTab] = useState('commentary');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [syncing, setSyncing] = useState(false);
+  const [usingCache, setUsingCache] = useState(false);
+  const [cacheSavedAt, setCacheSavedAt] = useState(null);
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  );
+
+  const latestSeqRef = useRef(0);
+  const matchRef = useRef(null);
+  const scoreboardRef = useRef(null);
+  const ballsRef = useRef([]);
+  const syncInFlightRef = useRef(false);
+
+  useEffect(() => {
+    matchRef.current = match;
+  }, [match]);
+  useEffect(() => {
+    scoreboardRef.current = scoreboard;
+  }, [scoreboard]);
+  useEffect(() => {
+    ballsRef.current = balls;
+  }, [balls]);
 
   const loadMatch = useCallback(async () => {
     setError('');
     setLoading(true);
+    latestSeqRef.current = 0;
+
+    // Show offline read-only fallback snapshot immediately only if cached
+    const cached = readMatchCache(matchId);
+    if (cached && typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setMatch(cached.match);
+      setScoreboard(cached.scoreboard);
+      setBalls(mergeBalls([], cached.balls));
+      latestSeqRef.current = cached.lastSeq;
+      setWsSince(cached.lastSeq);
+      setUsingCache(true);
+      setCacheSavedAt(cached.savedAt);
+      setLoading(false);
+      return;
+    }
+
     try {
       const detail = await getMatchDetails(matchId);
-      setMatch(detail);
-      setScoreboard(detail.scoreboard || null);
       const lastSeq = Number(detail.last_seq ?? 0);
       const historySince = Math.max(0, lastSeq - RECENT_HISTORY_COUNT);
       const recent = await getBallsSince(matchId, historySince);
-      // Display newest deliveries first
-      setBalls([...recent].reverse());
-      // Subscribe strictly from the latest known sequence to avoid replaying 1,000+ historical balls
+      const mergedBalls = mergeBalls([], recent);
+
+      latestSeqRef.current = lastSeq;
+      setMatch(detail);
+      setScoreboard(detail.scoreboard || null);
+      setBalls(mergedBalls);
       setWsSince(lastSeq);
+      setUsingCache(false);
+      setCacheSavedAt(null);
+      writeMatchCache(matchId, {
+        match: detail,
+        scoreboard: detail.scoreboard || null,
+        balls: mergedBalls,
+        lastSeq,
+      });
     } catch (err) {
+      if (cached) {
+        setMatch(cached.match);
+        setScoreboard(cached.scoreboard);
+        setBalls(mergeBalls([], cached.balls));
+        latestSeqRef.current = cached.lastSeq;
+        setWsSince(cached.lastSeq);
+        setUsingCache(true);
+        setCacheSavedAt(cached.savedAt);
+      }
       setError(getApiErrorMessage(err));
     } finally {
       setLoading(false);
+    }
+  }, [matchId]);
+
+  const syncLatestState = useCallback(async () => {
+    if (syncInFlightRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    syncInFlightRef.current = true;
+    setSyncing(true);
+    try {
+      const detail = await getMatchDetails(matchId);
+      const detailSeq = Number(detail.last_seq ?? 0);
+      const historySince = Math.max(
+        0,
+        Math.max(latestSeqRef.current, detailSeq) - RECENT_HISTORY_COUNT
+      );
+      const recent = await getBallsSince(matchId, historySince);
+
+      const nextBalls = mergeBalls(ballsRef.current, recent);
+      ballsRef.current = nextBalls;
+      setBalls(nextBalls);
+
+      let nextMatch = matchRef.current;
+      let nextScoreboard = scoreboardRef.current;
+      // Never overwrite newer WebSocket state with an older REST response.
+      if (detailSeq >= latestSeqRef.current) {
+        latestSeqRef.current = detailSeq;
+        nextMatch = detail;
+        nextScoreboard = detail.scoreboard || scoreboardRef.current;
+        matchRef.current = nextMatch;
+        scoreboardRef.current = nextScoreboard;
+        setMatch(nextMatch);
+        setScoreboard(nextScoreboard);
+      }
+
+      setUsingCache(false);
+      setCacheSavedAt(null);
+      setError('');
+      if (nextMatch && nextScoreboard) {
+        writeMatchCache(matchId, {
+          match: nextMatch,
+          scoreboard: nextScoreboard,
+          balls: nextBalls,
+          lastSeq: latestSeqRef.current,
+        });
+      }
+    } catch {
+      // Keep current/cached UI visible; next online/reconnect event will retry.
+    } finally {
+      syncInFlightRef.current = false;
+      setSyncing(false);
     }
   }, [matchId]);
 
@@ -48,34 +243,92 @@ export default function MatchDetails() {
     loadMatch();
   }, [loadMatch]);
 
-  const handleBall = useCallback((event) => {
-    const incomingBall = event.ball;
-    if (incomingBall) {
-      setBalls((prev) => {
-        if (prev.some((b) => b.seq === incomingBall.seq)) return prev;
-        return [incomingBall, ...prev].slice(0, 60);
-      });
-    }
-    if (event.scoreboard) {
-      setScoreboard(event.scoreboard);
-      setMatch((prev) =>
-        prev
+  useEffect(() => {
+    const handleOffline = () => setIsOnline(false);
+    const handleOnline = () => {
+      setIsOnline(true);
+      syncLatestState();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncLatestState();
+      }
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [syncLatestState]);
+
+  const handleBall = useCallback(
+    (event) => {
+      const eventSeq = Number(event.seq ?? event.ball?.seq ?? 0);
+      const incomingBall = event.ball;
+      let nextBalls = ballsRef.current;
+      if (incomingBall) {
+        nextBalls = mergeBalls(ballsRef.current, [incomingBall]);
+        ballsRef.current = nextBalls;
+        setBalls(nextBalls);
+      }
+
+      let nextScoreboard = scoreboardRef.current;
+      let nextMatch = matchRef.current;
+      if (event.scoreboard && eventSeq >= latestSeqRef.current) {
+        latestSeqRef.current = eventSeq;
+        nextScoreboard = event.scoreboard;
+        scoreboardRef.current = nextScoreboard;
+        setScoreboard(nextScoreboard);
+        nextMatch = matchRef.current
           ? {
-              ...prev,
-              last_seq: event.seq,
-              current_innings: event.scoreboard.innings || prev.current_innings,
+              ...matchRef.current,
+              last_seq: eventSeq,
+              current_innings: event.scoreboard.innings || matchRef.current.current_innings,
               scoreboard: event.scoreboard,
             }
-          : prev
-      );
-    }
-  }, []);
+          : matchRef.current;
+        matchRef.current = nextMatch;
+        setMatch(nextMatch);
+        setUsingCache(false);
+        setCacheSavedAt(null);
+      } else if (eventSeq > latestSeqRef.current) {
+        latestSeqRef.current = eventSeq;
+      }
 
-  const handleCommentary = useCallback((event) => {
-    setBalls((prev) =>
-      prev.map((b) => (b.seq === event.seq ? { ...b, commentary: event.commentary } : b))
-    );
-  }, []);
+      if (nextMatch && nextScoreboard) {
+        writeMatchCache(matchId, {
+          match: nextMatch,
+          scoreboard: nextScoreboard,
+          balls: nextBalls,
+          lastSeq: latestSeqRef.current,
+        });
+      }
+    },
+    [matchId]
+  );
+
+  const handleCommentary = useCallback(
+    (event) => {
+      if (!hasText(event?.commentary)) return;
+      const nextBalls = ballsRef.current.map((b) =>
+        Number(b.seq) === Number(event.seq) ? { ...b, commentary: event.commentary } : b
+      );
+      ballsRef.current = nextBalls;
+      setBalls(nextBalls);
+      if (matchRef.current && scoreboardRef.current) {
+        writeMatchCache(matchId, {
+          match: matchRef.current,
+          scoreboard: scoreboardRef.current,
+          balls: nextBalls,
+          lastSeq: latestSeqRef.current,
+        });
+      }
+    },
+    [matchId]
+  );
 
   const { status: wsStatus } = useWebSocket({
     matchId,
@@ -83,6 +336,7 @@ export default function MatchDetails() {
     enabled: Boolean(match) && wsSince !== null,
     onBall: handleBall,
     onCommentary: handleCommentary,
+    onReconnect: syncLatestState,
   });
 
   const batting = scoreboard?.batting || [];
@@ -115,6 +369,44 @@ export default function MatchDetails() {
       </div>
 
       <ErrorMessage message={error} onRetry={loadMatch} />
+
+      {!loading && match && (!isOnline || wsStatus === 'disconnected') && (
+        <div
+          className="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 rounded-3 py-2 mb-3 small"
+          role="status"
+        >
+          <span className="d-inline-flex align-items-center gap-2">
+            <WifiOff size={15} className="flex-shrink-0" />
+            <span>
+              {usingCache
+                ? `Offline — showing last saved match snapshot${cacheSavedAt ? ` (${formatTime(cacheSavedAt)})` : ''}.`
+                : 'Connection lost — waiting to reconnect automatically.'}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-warning d-inline-flex align-items-center gap-1"
+            onClick={syncLatestState}
+            disabled={syncing}
+          >
+            <RefreshCw size={13} /> Retry Sync
+          </button>
+        </div>
+      )}
+
+      {!loading && match && isOnline && (wsStatus === 'reconnecting' || syncing) && (
+        <div
+          className="alert alert-info d-flex align-items-center gap-2 rounded-3 py-2 mb-3 small"
+          role="status"
+        >
+          <RefreshCw size={14} className="flex-shrink-0" />
+          <span>
+            {syncing
+              ? 'Syncing latest score, deliveries, and commentary...'
+              : 'Connection interrupted — reconnecting to live updates...'}
+          </span>
+        </div>
+      )}
 
       {loading ? (
         <Loading label="Loading live scoreboard..." />

@@ -1,4 +1,4 @@
-import { UserPlus } from 'lucide-react';
+import { Check, UserPlus, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ErrorMessage } from '../components/ErrorMessage';
@@ -16,16 +16,25 @@ export default function Signup() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const passwordRules = [
+    { label: 'At least 6 characters', valid: password.length >= 6 },
+    { label: 'At least one letter (A–Z, a–z)', valid: /[A-Za-z]/.test(password) },
+    { label: 'At least one number (0–9)', valid: /\d/.test(password) },
+    { label: 'At least one special character (e.g. @, #, !)', valid: /[^A-Za-z0-9\s]/.test(password) },
+  ];
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
 
+    const normalizedEmail = email.trim().toLowerCase();
     if (name.trim().length < 2) {
       setError('Name must be at least 2 characters.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    const failingRule = passwordRules.find((r) => !r.valid);
+    if (failingRule) {
+      setError(`Password requirement not met: ${failingRule.label}.`);
       return;
     }
     if (password !== confirmPassword) {
@@ -35,7 +44,7 @@ export default function Signup() {
 
     setSubmitting(true);
     try {
-      await signup({ name: name.trim(), email: email.trim(), password });
+      await signup({ name: name.trim(), email: normalizedEmail, password });
       navigate('/matches/demo', { replace: true });
     } catch (err) {
       setError(getApiErrorMessage(err));
@@ -96,7 +105,7 @@ export default function Signup() {
           type="password"
           className="form-control"
           style={{ minHeight: 44 }}
-          placeholder="Minimum 6 characters"
+          placeholder="Min 6 chars, letter, number & symbol"
           minLength={6}
           maxLength={72}
           value={password}
@@ -104,6 +113,20 @@ export default function Signup() {
           required
           autoComplete="new-password"
         />
+        <ul className="list-unstyled mt-2 mb-0 small">
+          {passwordRules.map((rule) => (
+            <li
+              key={rule.label}
+              className={`d-flex align-items-center gap-1 ${
+                rule.valid ? 'text-success' : 'text-muted'
+              }`}
+              style={{ fontSize: '0.78rem' }}
+            >
+              {rule.valid ? <Check size={13} /> : <X size={13} />}
+              <span>{rule.label}</span>
+            </li>
+          ))}
+        </ul>
       </div>
 
       <div className="mb-4">

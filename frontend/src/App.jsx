@@ -9,6 +9,7 @@ import Home from './pages/Home';
 import Leaderboard from './pages/Leaderboard';
 import Login from './pages/Login';
 import MatchDetails from './pages/MatchDetails';
+import MatchHistory from './pages/MatchHistory';
 import Predictions from './pages/Predictions';
 import Profile from './pages/Profile';
 import Signup from './pages/Signup';
@@ -21,6 +22,8 @@ export default function App() {
           <Route element={<MainLayout />}>
             <Route path="/" element={<Home />} />
             <Route path="/matches/:id" element={<MatchDetails />} />
+            <Route path="/history" element={<MatchHistory />} />
+            <Route path="/history/:historyId" element={<MatchHistory />} />
             <Route path="/predictions" element={<Predictions />} />
             <Route path="/leaderboard" element={<Leaderboard />} />
             <Route path="/chat" element={<FanChat />} />

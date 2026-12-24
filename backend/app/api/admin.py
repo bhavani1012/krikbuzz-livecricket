@@ -8,11 +8,14 @@ from app.database import get_db
 from app.dependencies import get_current_admin
 from app.models.ball import Ball
 from app.models.user import User
+from app.schemas.auth import AdminUsersResponse
 from app.schemas.match import SimulateRequest, SimulateResponse
+from app.services.auth_service import list_registered_users
 from app.services.match_service import get_match_or_404
 from app.simulator.simulator_worker import simulator_worker
 
 router = APIRouter(prefix="/api/matches", tags=["Admin"])
+users_router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 
 @router.post("/{match_id}/simulate", response_model=SimulateResponse)
@@ -61,3 +64,12 @@ async def control_simulator(
         ball=ball_data,
         scoreboard=scoreboard_data,
     )
+
+
+@users_router.get("/users", response_model=AdminUsersResponse)
+def get_registered_users(
+    _admin: User = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+) -> AdminUsersResponse:
+    """Admin-only list of registered users (safe fields only; never exposes password_hash)."""
+    return list_registered_users(db)

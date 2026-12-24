@@ -1,5 +1,6 @@
 import {
   Bot,
+  History,
   Home,
   MessageSquare,
   Radio,
@@ -14,6 +15,7 @@ import { useAuth } from '../hooks/useAuth';
 const NAV_ITEMS = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/matches/demo', label: 'Live Match Centre', icon: Radio },
+  { to: '/history', label: 'History', icon: History },
   { to: '/predictions', label: 'Predictions', icon: Target },
   { to: '/leaderboard', label: 'Leaderboard', icon: Trophy },
   { to: '/chat', label: 'Fan Chat', icon: MessageSquare },

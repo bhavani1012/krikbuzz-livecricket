@@ -30,3 +30,15 @@ export async function controlSimulator(matchId = 'demo', action = 'status') {
   );
   return data;
 }
+
+export async function getCompletedMatches() {
+  const { data } = await api.get('/api/matches/history');
+  return data;
+}
+
+export async function getCompletedMatchDetail(historyId) {
+  const { data } = await api.get(
+    `/api/matches/history/${encodeURIComponent(historyId)}`
+  );
+  return data;
+}

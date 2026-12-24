@@ -6,6 +6,8 @@ import { getWebSocketUrl } from '../services/api';
  * - Starts from the provided `initialSince` (e.g. match.last_seq) so it does not replay old history.
  * - Tracks the highest received ball `seq` and resumes with `since=<lastSeq>` on reconnect.
  * - Deduplicates ball events by sequence number.
+ * - Reacts immediately to browser online/offline transitions.
+ * - Invokes optional `onReconnect(lastSeq)` when a dropped connection re-establishes.
  * - Supports ping keepalive and clean unmount teardown.
  */
 export function useWebSocket({
@@ -16,6 +18,7 @@ export function useWebSocket({
   onCommentary,
   onChat,
   onPredictionScored,
+  onReconnect,
 }) {
   const [status, setStatus] = useState('idle'); // idle | connecting | connected | reconnecting | disconnected
   const [lastSeq, setLastSeq] = useState(0);
@@ -26,12 +29,26 @@ export function useWebSocket({
   const lastSeqRef = useRef(0);
   const seenSeqsRef = useRef(new Set());
   const attemptRef = useRef(0);
+  const hasConnectedOnceRef = useRef(false);
+  const needsReconnectSyncRef = useRef(false);
   const unmountedRef = useRef(false);
 
-  const callbacksRef = useRef({ onBall, onCommentary, onChat, onPredictionScored });
+  const callbacksRef = useRef({
+    onBall,
+    onCommentary,
+    onChat,
+    onPredictionScored,
+    onReconnect,
+  });
   useEffect(() => {
-    callbacksRef.current = { onBall, onCommentary, onChat, onPredictionScored };
-  }, [onBall, onCommentary, onChat, onPredictionScored]);
+    callbacksRef.current = {
+      onBall,
+      onCommentary,
+      onChat,
+      onPredictionScored,
+      onReconnect,
+    };
+  }, [onBall, onCommentary, onChat, onPredictionScored, onReconnect]);
 
   useEffect(() => {
     unmountedRef.current = false;
@@ -43,6 +60,8 @@ export function useWebSocket({
     setLastSeq(lastSeqRef.current);
     seenSeqsRef.current = new Set();
     attemptRef.current = 0;
+    hasConnectedOnceRef.current = false;
+    needsReconnectSyncRef.current = false;
 
     function clearTimers() {
       if (reconnectTimerRef.current) {
@@ -59,7 +78,13 @@ export function useWebSocket({
       if (unmountedRef.current) return;
       clearTimers();
 
-      setStatus(attemptRef.current === 0 ? 'connecting' : 'reconnecting');
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        needsReconnectSyncRef.current = hasConnectedOnceRef.current;
+        setStatus('disconnected');
+        return;
+      }
+
+      setStatus(attemptRef.current === 0 && !hasConnectedOnceRef.current ? 'connecting' : 'reconnecting');
       const wsUrl = getWebSocketUrl(matchId, lastSeqRef.current);
 
       let socket;
@@ -73,8 +98,15 @@ export function useWebSocket({
 
       socket.onopen = () => {
         if (unmountedRef.current || wsRef.current !== socket) return;
+        const shouldNotifyReconnect = hasConnectedOnceRef.current && needsReconnectSyncRef.current;
+        hasConnectedOnceRef.current = true;
+        needsReconnectSyncRef.current = false;
         attemptRef.current = 0;
         setStatus('connected');
+
+        if (shouldNotifyReconnect) {
+          callbacksRef.current.onReconnect?.(lastSeqRef.current);
+        }
 
         pingTimerRef.current = setInterval(() => {
           if (socket.readyState === WebSocket.OPEN) {
@@ -128,22 +160,61 @@ export function useWebSocket({
         }
         if (unmountedRef.current || wsRef.current !== socket) return;
         wsRef.current = null;
+        if (hasConnectedOnceRef.current) {
+          needsReconnectSyncRef.current = true;
+        }
         scheduleReconnect();
       };
     }
 
     function scheduleReconnect() {
       if (unmountedRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setStatus('disconnected');
+        return;
+      }
       attemptRef.current += 1;
       const delayMs = Math.min(15000, 1000 * Math.pow(1.6, attemptRef.current - 1));
       setStatus('reconnecting');
       reconnectTimerRef.current = setTimeout(connect, delayMs);
     }
 
+    function handleOffline() {
+      if (unmountedRef.current) return;
+      clearTimers();
+      if (hasConnectedOnceRef.current) {
+        needsReconnectSyncRef.current = true;
+      }
+      if (wsRef.current) {
+        const closing = wsRef.current;
+        wsRef.current = null;
+        closing.onclose = null;
+        closing.close();
+      }
+      setStatus('disconnected');
+    }
+
+    function handleOnline() {
+      if (unmountedRef.current) return;
+      clearTimers();
+      attemptRef.current = 0;
+      if (hasConnectedOnceRef.current) {
+        needsReconnectSyncRef.current = true;
+      }
+      if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
+        connect();
+      }
+    }
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+
     connect();
 
     return () => {
       unmountedRef.current = true;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
       clearTimers();
       if (wsRef.current) {
         const closing = wsRef.current;

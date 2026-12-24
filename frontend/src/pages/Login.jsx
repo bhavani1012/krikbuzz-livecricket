@@ -21,7 +21,7 @@ export default function Login() {
     setError('');
     setSubmitting(true);
     try {
-      const user = await login({ email: email.trim(), password });
+      const user = await login({ email: email.trim().toLowerCase(), password });
       if (user?.role === 'admin' && redirectTo === '/') {
         navigate('/admin', { replace: true });
       } else {

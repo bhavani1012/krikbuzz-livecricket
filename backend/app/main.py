@@ -78,6 +78,7 @@ app.include_router(leaderboard.router)
 app.include_router(chat.router)
 app.include_router(ask.router)
 app.include_router(admin.router)
+app.include_router(admin.users_router)
 
 
 def _fetch_missed_balls(match_id: str, since: int) -> list[dict]:

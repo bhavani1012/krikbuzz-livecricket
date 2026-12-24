@@ -101,3 +101,124 @@ def test_simulator_permissions_fan_vs_admin(client, fan_auth, admin_auth):
     assert body["match_id"] == "demo"
     assert body["last_seq"] == 1
     assert body["ball"]["seq"] == 1
+
+
+def test_case_insensitive_email_signup_and_login(client, db):
+    signup_res = client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Mixed Case User",
+            "email": "  MixedCase.User@Example.COM  ",
+            "password": "Valid@123",
+        },
+    )
+    assert signup_res.status_code == 201
+    assert signup_res.json()["user"]["email"] == "mixedcase.user@example.com"
+
+    # Stored email in DB is normalized lowercase
+    stored = db.scalar(select(User).where(User.email == "mixedcase.user@example.com"))
+    assert stored is not None
+    assert stored.password_hash != "Valid@123"
+    assert verify_password("Valid@123", stored.password_hash) is True
+
+    # Duplicate signup with different casing must return 409
+    dup_res = client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Duplicate User",
+            "email": "MIXEDCASE.USER@example.com",
+            "password": "Another@456",
+        },
+    )
+    assert dup_res.status_code == 409
+
+    # Login with different casing succeeds
+    login_res = client.post(
+        "/api/auth/login",
+        json={
+            "email": "MIXEDCASE.USER@EXAMPLE.COM",
+            "password": "Valid@123",
+        },
+    )
+    assert login_res.status_code == 200
+    assert login_res.json()["user"]["email"] == "mixedcase.user@example.com"
+
+
+def test_signup_password_complexity_validation(client):
+    invalid_passwords = [
+        ("Ab1@x", "at least 6"),          # too short
+        ("123456@", "letter"),            # missing alphabet
+        ("Abcdef@", "number"),            # missing digit
+        ("Abcdef1", "special character"), # missing special character
+    ]
+    for idx, (bad_pw, expected_hint) in enumerate(invalid_passwords):
+        res = client.post(
+            "/api/auth/signup",
+            json={
+                "name": f"Bad Pass {idx}",
+                "email": f"badpass{idx}@example.com",
+                "password": bad_pw,
+            },
+        )
+        assert res.status_code == 422, f"Expected 422 for password '{bad_pw}', got {res.status_code}"
+        detail_text = str(res.json()).lower()
+        assert expected_hint in detail_text, f"Expected '{expected_hint}' in {detail_text}"
+
+    # Valid boundary password (exact 6 chars with letter, number, special char)
+    ok_res = client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Valid User",
+            "email": "valid6@example.com",
+            "password": "Ab1@cd",
+        },
+    )
+    assert ok_res.status_code == 201
+
+
+def test_admin_registered_users_endpoint_permissions_and_safety(client, fan_auth, admin_auth):
+    # Create an additional fan so we can verify newest-first ordering and count
+    second_fan = client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Newest Fan",
+            "email": "newest@example.com",
+            "password": "Newest@123",
+        },
+    )
+    assert second_fan.status_code == 201
+
+    # Unauthenticated -> 401
+    unauth = client.get("/api/admin/users")
+    assert unauth.status_code == 401
+
+    # Fan -> 403
+    fan_res = client.get("/api/admin/users", headers=fan_auth["headers"])
+    assert fan_res.status_code == 403
+
+    # Admin -> 200
+    admin_res = client.get("/api/admin/users", headers=admin_auth["headers"])
+    assert admin_res.status_code == 200
+    body = admin_res.json()
+
+    # Never expose password_hash or bcrypt hash strings anywhere in response
+    raw_text = admin_res.text
+    assert "password_hash" not in raw_text
+    assert "password" not in raw_text.lower()
+    assert "$2" not in raw_text
+
+    assert body["total_users"] == 3
+    users = body["users"]
+    assert len(users) == 3
+
+    expected_keys = {"id", "name", "email", "role", "created_at"}
+    for u in users:
+        assert set(u.keys()) == expected_keys
+        assert u["created_at"]
+
+    # Newest registered user appears first
+    assert users[0]["email"] == "newest@example.com"
+    assert users[0]["name"] == "Newest Fan"
+    assert users[0]["role"] == "fan"
+    assert any(u["email"] == "admin@example.com" and u["role"] == "admin" for u in users)
+    assert any(u["email"] == "fan@example.com" and u["role"] == "fan" for u in users)
