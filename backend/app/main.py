@@ -56,12 +56,27 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+PRODUCTION_ORIGINS = [
+    "https://krikbuzz-livecricket.vercel.app",
+]
+
+
+def _build_allowed_origins() -> list[str]:
+    origins: list[str] = []
+    for raw_origin in [*settings.cors_origins_list, *PRODUCTION_ORIGINS]:
+        cleaned = raw_origin.strip().rstrip("/")
+        if cleaned and cleaned != "*" and cleaned not in origins:
+            origins.append(cleaned)
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins_list or ["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_build_allowed_origins(),
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Origin"],
+    expose_headers=["Retry-After"],
 )
 
 

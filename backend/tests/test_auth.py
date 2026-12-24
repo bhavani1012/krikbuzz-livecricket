@@ -17,6 +17,33 @@ def test_root_and_health_endpoints(client):
     assert res.json() == {"status": "ok"}
 
 
+def test_cors_allows_production_vercel_origin(client):
+    origin = "https://krikbuzz-livecricket.vercel.app"
+
+    preflight = client.options(
+        "/api/matches",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization, Content-Type",
+        },
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers.get("access-control-allow-origin") == origin
+    assert preflight.headers.get("access-control-allow-credentials") is None
+    allow_methods = preflight.headers.get("access-control-allow-methods", "")
+    for method in ("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+        assert method in allow_methods
+
+    get_res = client.get("/api/health", headers={"Origin": origin})
+    assert get_res.status_code == 200
+    assert get_res.headers.get("access-control-allow-origin") == origin
+
+    # Untrusted origin must NOT receive Access-Control-Allow-Origin
+    blocked = client.get("/api/health", headers={"Origin": "https://evil.example.com"})
+    assert blocked.headers.get("access-control-allow-origin") is None
+
+
 def test_signup_and_login_flow(client, db):
     signup_res = client.post(
         "/api/auth/signup",
