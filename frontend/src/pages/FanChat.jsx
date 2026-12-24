@@ -10,6 +10,21 @@ import { getApiErrorMessage } from '../utils/formatScore';
 
 const MATCH_ID = 'demo';
 
+function mergeChatMessages(existing = [], incoming = []) {
+  const byId = new Map();
+  for (const m of existing) {
+    if (m && m.id !== undefined && m.id !== null) {
+      byId.set(Number(m.id), m);
+    }
+  }
+  for (const m of incoming) {
+    if (m && m.id !== undefined && m.id !== null) {
+      byId.set(Number(m.id), m);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) => Number(a.id) - Number(b.id));
+}
+
 export default function FanChat() {
   const { user, isAuthenticated } = useAuth();
   const [messages, setMessages] = useState([]);
@@ -18,33 +33,56 @@ export default function FanChat() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
 
-  const loadChat = useCallback(async () => {
-    setError('');
+  const syncHistory = useCallback(async () => {
     try {
-      const [history, detail] = await Promise.all([
-        getChatHistory(MATCH_ID, 50),
-        getMatchDetails(MATCH_ID),
-      ]);
-      setMessages(history);
-      setWsSince(Number(detail.last_seq ?? 0));
+      const history = await getChatHistory(MATCH_ID, 50);
+      setMessages((prev) => mergeChatMessages(prev, history));
+      setError('');
     } catch (err) {
       setError(getApiErrorMessage(err));
-    } finally {
-      setLoading(false);
     }
   }, []);
 
+  const loadChat = useCallback(async () => {
+    setError('');
+    // Load chat history independently so a match-details error never hides saved messages
+    const [historyResult, detailResult] = await Promise.allSettled([
+      getChatHistory(MATCH_ID, 50),
+      getMatchDetails(MATCH_ID),
+    ]);
+
+    if (historyResult.status === 'fulfilled') {
+      setMessages((prev) => mergeChatMessages(prev, historyResult.value));
+    } else {
+      setError(getApiErrorMessage(historyResult.reason));
+    }
+
+    if (detailResult.status === 'fulfilled') {
+      setWsSince(Number(detailResult.value.last_seq ?? 0));
+    } else if (wsSince === null) {
+      setWsSince(0);
+    }
+
+    setLoading(false);
+  }, [wsSince]);
+
   useEffect(() => {
     loadChat();
-  }, [loadChat]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      syncHistory();
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [syncHistory]);
 
   const handleChatEvent = useCallback((event) => {
     const msg = event.message;
     if (!msg) return;
-    setMessages((prev) => {
-      if (prev.some((m) => m.id === msg.id)) return prev;
-      return [...prev, msg];
-    });
+    setMessages((prev) => mergeChatMessages(prev, [msg]));
   }, []);
 
   const { status: wsStatus } = useWebSocket({
@@ -52,16 +90,14 @@ export default function FanChat() {
     initialSince: wsSince,
     enabled: wsSince !== null,
     onChat: handleChatEvent,
+    onReconnect: syncHistory,
   });
 
   const handleSend = async (text) => {
     setSending(true);
     try {
       const created = await sendChatMessage(MATCH_ID, text);
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === created.id)) return prev;
-        return [...prev, created];
-      });
+      setMessages((prev) => mergeChatMessages(prev, [created]));
     } finally {
       setSending(false);
     }

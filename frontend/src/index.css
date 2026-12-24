@@ -471,3 +471,152 @@ h4,
   background: rgba(255, 255, 255, 0.25);
   border-radius: 99px;
 }
+
+/* SIX & FOUR Boundary Celebrations */
+.kb-celebration-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1080;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  padding: 1rem;
+  animation: kb-celeb-fade 0.25s ease-out;
+}
+
+.kb-celebration-card {
+  position: relative;
+  text-align: center;
+  padding: 1.5rem 2.25rem;
+  border-radius: 22px;
+  color: #ffffff;
+  max-width: 92vw;
+  animation: kb-celeb-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+.kb-celebration-six .kb-celebration-card {
+  background: linear-gradient(135deg, rgba(11, 18, 32, 0.94), rgba(217, 119, 6, 0.94));
+  border: 2px solid #fbbf24;
+}
+
+.kb-celebration-four .kb-celebration-card {
+  background: linear-gradient(135deg, rgba(11, 18, 32, 0.94), rgba(37, 99, 235, 0.94));
+  border: 2px solid #60a5fa;
+}
+
+.kb-celebration-number {
+  font-family: 'Space Grotesk', 'Inter', sans-serif;
+  font-size: clamp(3rem, 12vw, 5.2rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+}
+
+.kb-celebration-subtitle {
+  margin-top: 0.4rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  opacity: 0.95;
+}
+
+.kb-celebration-batsman {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+  opacity: 0.82;
+}
+
+.kb-flag-row {
+  display: flex;
+  justify-content: center;
+  gap: 1.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.kb-flag-svg {
+  width: 56px;
+  height: 38px;
+  border-radius: 5px;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  transform-origin: left center;
+}
+
+.kb-flag-left {
+  animation: kb-flag-wave 0.9s ease-in-out infinite alternate;
+}
+
+.kb-flag-right {
+  animation: kb-flag-wave-alt 0.9s ease-in-out infinite alternate;
+}
+
+.kb-celebration-confetti {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+.kb-confetti-dot {
+  position: absolute;
+  top: -12px;
+  width: 10px;
+  height: 18px;
+  border-radius: 3px;
+  opacity: 0.9;
+  animation: kb-confetti-fall 2.6s linear forwards;
+}
+
+@keyframes kb-celeb-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kb-celeb-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6) translateY(20px);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.06) translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes kb-flag-wave {
+  from {
+    transform: rotate(-10deg) skewY(-3deg);
+  }
+  to {
+    transform: rotate(8deg) skewY(3deg);
+  }
+}
+
+@keyframes kb-flag-wave-alt {
+  from {
+    transform: rotate(10deg) skewY(3deg);
+  }
+  to {
+    transform: rotate(-8deg) skewY(-3deg);
+  }
+}
+
+@keyframes kb-confetti-fall {
+  0% {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(105vh) rotate(540deg);
+    opacity: 0;
+  }
+}

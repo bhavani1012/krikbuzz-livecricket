@@ -82,3 +82,43 @@ def test_chat_rate_limit_max_5_per_10_seconds(client, fan_auth):
     )
     assert sixth.status_code == 429
     assert "Retry-After" in sixth.headers
+
+
+def test_chat_timestamps_are_explicit_utc_and_persist_after_reload(client, db, fan_auth):
+    from datetime import datetime
+
+    from app.models.chat import ChatMessage
+    from app.services.chat_service import serialize_chat_message
+
+    post_res = client.post(
+        "/api/matches/demo/chat",
+        json={"text": "Timezone check message"},
+        headers=fan_auth["headers"],
+    )
+    assert post_res.status_code == 201
+    created_at = post_res.json()["created_at"]
+    assert created_at.endswith("Z"), f"Expected UTC 'Z' suffix, got {created_at}"
+
+    # Simulate SQLite returning a naive UTC datetime
+    naive_row = ChatMessage(
+        match_id="demo",
+        user_id=fan_auth["user"]["id"],
+        user_name=fan_auth["user"]["name"],
+        text="Naive SQLite timestamp test",
+        moderation_status="approved",
+        created_at=datetime(2026, 12, 24, 5, 58, 38),
+    )
+    db.add(naive_row)
+    db.commit()
+    db.refresh(naive_row)
+
+    serialized = serialize_chat_message(naive_row)
+    assert serialized["created_at"] == "2026-12-24T05:58:38Z"
+
+    history_res = client.get("/api/matches/demo/chat")
+    assert history_res.status_code == 200
+    messages = history_res.json()["messages"]
+    assert len(messages) == 2
+    assert all(m["created_at"].endswith("Z") for m in messages)
+    naive_api = next(m for m in messages if m["text"] == "Naive SQLite timestamp test")
+    assert naive_api["created_at"] == "2026-12-24T05:58:38Z"

@@ -1,13 +1,22 @@
-import { ArrowLeft, Bot, MessageSquare, RefreshCw, Target, Trophy, WifiOff } from 'lucide-react';
+import { ArrowLeft, Bot, History, MessageSquare, RefreshCw, Target, Trophy, Volume2, VolumeX, WifiOff } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BallFeed } from '../components/BallFeed';
+import { BoundaryCelebration } from '../components/BoundaryCelebration';
 import { ErrorMessage } from '../components/ErrorMessage';
 import { Loading } from '../components/Loading';
 import { Scoreboard } from '../components/Scoreboard';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { getBallsSince, getMatchDetails } from '../services/matchService';
-import { formatTime, getApiErrorMessage } from '../utils/formatScore';
+import { formatTime, getApiErrorMessage, getGenuineBoundaryType } from '../utils/formatScore';
+import {
+  getSavedMutePreference,
+  isSpeechSupported,
+  saveMutePreference,
+  speakBoundaryCommentary,
+  stopVoiceCommentary,
+  unlockVoiceCommentary,
+} from '../utils/voiceCommentary';
 
 const RECENT_HISTORY_COUNT = 30;
 const MAX_DISPLAY_BALLS = 60;
@@ -117,12 +126,49 @@ export default function MatchDetails() {
   const [isOnline, setIsOnline] = useState(
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
+  const [celebration, setCelebration] = useState(null);
+  const [voiceMuted, setVoiceMuted] = useState(() => getSavedMutePreference());
+  const [voiceNeedsUnlock, setVoiceNeedsUnlock] = useState(false);
 
   const latestSeqRef = useRef(0);
+  const initialLoadedSeqRef = useRef(0);
+  const celebratedSeqsRef = useRef(new Set());
+  const voiceMutedRef = useRef(voiceMuted);
   const matchRef = useRef(null);
   const scoreboardRef = useRef(null);
   const ballsRef = useRef([]);
   const syncInFlightRef = useRef(false);
+
+  useEffect(() => {
+    voiceMutedRef.current = voiceMuted;
+  }, [voiceMuted]);
+
+  useEffect(() => () => stopVoiceCommentary(), []);
+
+  const handleToggleVoice = () => {
+    const nextMuted = !voiceMutedRef.current;
+    voiceMutedRef.current = nextMuted;
+    setVoiceMuted(nextMuted);
+    saveMutePreference(nextMuted);
+    if (nextMuted) {
+      stopVoiceCommentary();
+    } else {
+      unlockVoiceCommentary();
+      setVoiceNeedsUnlock(false);
+    }
+  };
+
+  const handleEnableVoice = () => {
+    voiceMutedRef.current = false;
+    setVoiceMuted(false);
+    saveMutePreference(false);
+    unlockVoiceCommentary();
+    setVoiceNeedsUnlock(false);
+  };
+
+  const handleCelebrationDone = useCallback(() => {
+    setCelebration(null);
+  }, []);
 
   useEffect(() => {
     matchRef.current = match;
@@ -161,6 +207,8 @@ export default function MatchDetails() {
       const mergedBalls = mergeBalls([], recent);
 
       latestSeqRef.current = lastSeq;
+      initialLoadedSeqRef.current = lastSeq;
+      celebratedSeqsRef.current = new Set(mergedBalls.map((b) => Number(b.seq)));
       setMatch(detail);
       setScoreboard(detail.scoreboard || null);
       setBalls(mergedBalls);
@@ -273,6 +321,33 @@ export default function MatchDetails() {
         nextBalls = mergeBalls(ballsRef.current, [incomingBall]);
         ballsRef.current = nextBalls;
         setBalls(nextBalls);
+
+        // Trigger SIX/FOUR celebration + voice ONLY for genuinely new live boundaries (never extras or replays)
+        const boundaryType = getGenuineBoundaryType(incomingBall);
+        const isLiveBroadcast = Boolean(event.scoreboard);
+        if (
+          boundaryType &&
+          isLiveBroadcast &&
+          eventSeq > initialLoadedSeqRef.current &&
+          !celebratedSeqsRef.current.has(eventSeq)
+        ) {
+          celebratedSeqsRef.current.add(eventSeq);
+          if (celebratedSeqsRef.current.size > 300) {
+            const oldest = celebratedSeqsRef.current.values().next().value;
+            celebratedSeqsRef.current.delete(oldest);
+          }
+          setCelebration({
+            type: boundaryType,
+            seq: eventSeq,
+            batsman: incomingBall.batsman || '',
+            overLabel: incomingBall.over_label || '',
+          });
+          if (!voiceMutedRef.current) {
+            speakBoundaryCommentary(boundaryType, {
+              onBlocked: () => setVoiceNeedsUnlock(true),
+            });
+          }
+        }
       }
 
       let nextScoreboard = scoreboardRef.current;
@@ -353,6 +428,34 @@ export default function MatchDetails() {
         </Link>
 
         <div className="d-flex flex-wrap gap-2">
+          {isSpeechSupported() && (
+            <>
+              <button
+                type="button"
+                onClick={handleToggleVoice}
+                className={`btn btn-sm d-inline-flex align-items-center gap-1 ${
+                  voiceMuted ? 'btn-outline-secondary' : 'btn-outline-success'
+                }`}
+                title={voiceMuted ? 'Unmute boundary voice commentary' : 'Mute boundary voice commentary'}
+                aria-label={voiceMuted ? 'Unmute Commentary' : 'Mute Commentary'}
+              >
+                {voiceMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                <span className="d-none d-sm-inline">{voiceMuted ? 'Muted' : 'Voice On'}</span>
+              </button>
+              {voiceNeedsUnlock && !voiceMuted && (
+                <button
+                  type="button"
+                  onClick={handleEnableVoice}
+                  className="btn btn-sm btn-warning d-inline-flex align-items-center gap-1"
+                >
+                  <Volume2 size={14} /> Enable Commentary
+                </button>
+              )}
+            </>
+          )}
+          <Link to="/history" className="btn btn-sm btn-outline-secondary d-inline-flex align-items-center gap-1">
+            <History size={14} /> History
+          </Link>
           <Link to="/predictions" className="btn btn-sm btn-outline-success d-inline-flex align-items-center gap-1">
             <Target size={14} /> Predict
           </Link>
@@ -412,6 +515,7 @@ export default function MatchDetails() {
         <Loading label="Loading live scoreboard..." />
       ) : match ? (
         <>
+          <BoundaryCelebration celebration={celebration} onDone={handleCelebrationDone} />
           <Scoreboard match={match} scoreboard={scoreboard} wsStatus={wsStatus} />
 
           {/* Section Switcher */}

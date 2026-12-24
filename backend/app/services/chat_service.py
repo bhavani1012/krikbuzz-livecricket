@@ -1,6 +1,7 @@
 import asyncio
 import time
 from collections import defaultdict, deque
+from datetime import timezone
 from typing import Deque, Dict, List
 
 from fastapi import HTTPException, status
@@ -105,11 +106,19 @@ def get_chat_history(db: Session, match_id: str, limit: int = 50) -> List[ChatMe
 
 
 def serialize_chat_message(message: ChatMessage) -> dict:
+    created_at_iso = None
+    if message.created_at is not None:
+        dt = message.created_at
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        created_at_iso = dt.isoformat().replace("+00:00", "Z")
     return {
         "id": message.id,
         "match_id": message.match_id,
         "user_id": message.user_id,
         "user_name": message.user_name,
         "text": message.text,
-        "created_at": message.created_at.isoformat() if message.created_at else None,
+        "created_at": created_at_iso,
     }

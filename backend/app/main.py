@@ -65,6 +65,14 @@ app.add_middleware(
 )
 
 
+@app.get("/", tags=["Health"])
+def root_health() -> dict:
+    return {
+        "status": "ok",
+        "message": "Krikbuzz Live backend is running",
+    }
+
+
 @app.get("/api/health", tags=["Health"])
 def health_check() -> dict:
     return {"status": "ok"}

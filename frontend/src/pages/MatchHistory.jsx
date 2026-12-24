@@ -15,19 +15,10 @@ import { ErrorMessage } from '../components/ErrorMessage';
 import { Loading } from '../components/Loading';
 import { getCompletedMatchDetail, getCompletedMatches } from '../services/matchService';
 import { formatRunRate } from '../utils/formatOvers';
-import { formatScore } from '../utils/formatScore';
+import { formatDateTime, formatScore, getApiErrorMessage } from '../utils/formatScore';
 
 function formatMatchDate(isoString) {
-  if (!isoString) return '—';
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleString([], {
-    year: 'numeric',
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  return formatDateTime(isoString);
 }
 
 function CompletedMatchDetailView({ historyId }) {
@@ -45,11 +36,7 @@ function CompletedMatchDetailView({ historyId }) {
       setDetail(data);
       setSelectedInningsIdx(0);
     } catch (err) {
-      setError(
-        err?.response?.data?.detail ||
-          err?.message ||
-          'Failed to load completed match details.'
-      );
+      setError(getApiErrorMessage(err, 'Failed to load completed match details.'));
     } finally {
       setLoading(false);
     }
@@ -322,11 +309,7 @@ export default function MatchHistory() {
       setMatches(Array.isArray(data?.matches) ? data.matches : []);
       setTotal(Number(data?.total ?? 0));
     } catch (err) {
-      setError(
-        err?.response?.data?.detail ||
-          err?.message ||
-          'Failed to load completed match history.'
-      );
+      setError(getApiErrorMessage(err, 'Failed to load completed match history.'));
     } finally {
       setLoading(false);
     }

@@ -4,7 +4,14 @@ from app.core.security import verify_password
 from app.models.user import User
 
 
-def test_health_endpoint(client):
+def test_root_and_health_endpoints(client):
+    root_res = client.get("/")
+    assert root_res.status_code == 200
+    assert root_res.json() == {
+        "status": "ok",
+        "message": "Krikbuzz Live backend is running",
+    }
+
     res = client.get("/api/health")
     assert res.status_code == 200
     assert res.json() == {"status": "ok"}

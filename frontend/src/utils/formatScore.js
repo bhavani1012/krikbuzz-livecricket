@@ -6,13 +6,77 @@ export function formatScore(runs = 0, wickets = 0) {
 }
 
 /**
- * Format an ISO timestamp into a short readable local time.
+ * Parse an ISO or SQLite datetime string safely as UTC.
+ * SQLite strips timezone offsets from DateTime(timezone=True), so naive timestamps
+ * like "2026-12-24 05:58:38.216700" must be treated as UTC before local conversion.
+ */
+export function parseUtcDate(isoString) {
+  if (!isoString) return null;
+  if (isoString instanceof Date) {
+    return Number.isNaN(isoString.getTime()) ? null : isoString;
+  }
+  const raw = String(isoString).trim();
+  if (!raw) return null;
+  const normalized = raw.replace(' ', 'T');
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized);
+  const date = new Date(hasTimezone ? normalized : `${normalized}Z`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * Format a UTC/ISO timestamp into a short readable local time.
  */
 export function formatTime(isoString) {
-  if (!isoString) return '';
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return '';
+  const date = parseUtcDate(isoString);
+  if (!date) return '';
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * Format a UTC/ISO timestamp into a readable local date and time.
+ */
+export function formatDateTime(isoString) {
+  const date = parseUtcDate(isoString);
+  if (!date) return '—';
+  return date.toLocaleString([], {
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+/**
+ * Identify a genuine boundary hit off the bat (strictly excluding extras).
+ * Returns 'six', 'four', or null.
+ */
+export function getGenuineBoundaryType(ball) {
+  if (!ball || typeof ball !== 'object') return null;
+  if (ball.is_wicket) return null;
+
+  const extraType = ball.extra_type ? String(ball.extra_type).toLowerCase() : '';
+  const extraRuns = Number(ball.extra_runs ?? 0);
+  const eventType = ball.event_type ? String(ball.event_type).toLowerCase() : '';
+
+  // Never trigger boundary celebrations/voice for extras (wide, noball, bye, legbye)
+  if (
+    extraType ||
+    extraRuns > 0 ||
+    eventType === 'wide' ||
+    eventType === 'noball' ||
+    eventType === 'bye' ||
+    eventType === 'legbye'
+  ) {
+    return null;
+  }
+
+  const runsOffBat = Number(ball.runs_off_bat ?? -1);
+  if (runsOffBat === 6 && eventType === 'six') return 'six';
+  if (runsOffBat === 4 && eventType === 'four') return 'four';
+  if (runsOffBat === 6) return 'six';
+  if (runsOffBat === 4) return 'four';
+  return null;
 }
 
 /**

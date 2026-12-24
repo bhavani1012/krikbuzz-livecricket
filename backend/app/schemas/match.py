@@ -1,9 +1,16 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_serializer
 
 from app.schemas.ball import BallResponse
+
+
+def _to_utc_iso(value: Optional[datetime]) -> Optional[str]:
+    if value is None:
+        return None
+    dt = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    return dt.isoformat().replace("+00:00", "Z")
 
 
 class InningsSummary(BaseModel):
@@ -78,6 +85,10 @@ class CompletedMatchSummary(BaseModel):
     innings_1: InningsSummary
     innings_2: InningsSummary
 
+    @field_serializer("completed_at")
+    def serialize_completed_at(self, value: Optional[datetime]) -> Optional[str]:
+        return _to_utc_iso(value)
+
 
 class CompletedMatchesListResponse(BaseModel):
     total: int
@@ -105,3 +116,7 @@ class CompletedMatchDetailResponse(BaseModel):
     completed_at: Optional[datetime] = None
     data_warning: Optional[str] = None
     innings: list[CompletedInningsDetail]
+
+    @field_serializer("completed_at")
+    def serialize_completed_at(self, value: Optional[datetime]) -> Optional[str]:
+        return _to_utc_iso(value)
