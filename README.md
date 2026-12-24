@@ -31,6 +31,21 @@ The project includes a demo match between India and Australia. A match simulator
 - Leaderboard
 - Chat functionality
 - Ask the Match feature
+- Signup Validation
+  - Email normalization and case-insensitive duplicate checking.
+  - Password complexity validation on signup (minimum 6 characters, including at least one letter, one number, and one special character).
+  - Frontend and backend validation.
+- Admin Registered Users History
+  - Admin-only registered users list (`GET /api/admin/users`) displayed in the Admin Dashboard with total user count.
+  - Displays user name, email, role, and registration date.
+  - Never exposes password hashes.
+- Completed Match History
+  - Dedicated History page (`/history` and `/history/:historyId`).
+  - Completed match results, full scorecards, and ball-by-ball commentary.
+- Interrupted Match Recovery
+  - Restores match state after page refresh or network interruption.
+  - WebSocket reconnection and missed-ball synchronization without duplicates.
+  - Safe read-only local cache for recent public match data (no tokens, passwords, or personal information).
 
 ## Project Structure
 - `frontend/` – React frontend application
